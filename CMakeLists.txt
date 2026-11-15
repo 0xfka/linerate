@@ -9,9 +9,9 @@ endif()
 project(pcapng_push LANGUAGES CXX)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(CMAKE_CXX_FLAGS_DEBUG "-g -Og -ggdb -fno-omit-frame-pointer")
+set(CMAKE_CXX_FLAGS_DEBUG "-O0 -ggdb")
 set(CMAKE_CXX_FLAGS_SANITIZE
-    "-g -Og -fno-omit-frame-pointer -fsanitize=address,undefined")
+    "-Og -fsanitize=address,undefined")
 set(CMAKE_CXX_FLAGS_RELEASE
     "-O2 -DNDEBUG -march=native -flto=full -mtune=native -funroll-loops")
 
@@ -44,6 +44,8 @@ pkg_check_modules(LIBURING REQUIRED IMPORTED_TARGET liburing)
 target_link_libraries(binary PRIVATE PkgConfig::LIBURING)
 
 
-target_compile_options(binary PRIVATE -Wall -Wextra)
+target_compile_options(binary PRIVATE
+    -Wall -Wextra -g -fno-omit-frame-pointer
+)
 target_link_options(binary PRIVATE -fuse-ld=mold)
 
