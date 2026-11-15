@@ -1,22 +1,23 @@
+#include "uring_helpers.hpp"
+#include <cerrno>
 #include <errno.h>
 #include <fcntl.h>
 #include <liburing.h> // TODO: we really need 2 of io_uring libs ?
 #include <liburing/io_uring.h>
 #include <linux/memfd.h>
-#include <span>
+#include <print>
 #include <stdio.h> // fopen syscall
 #include <string.h>
 #include <sys/mman.h> // hugepages
 #include <unistd.h>
 
+#include "common.hpp"
+#include "io.hpp"
 #include "parser.hpp"
 #include "pcapng.hpp"
-#include <cstdlib>
 
-constexpr uint BLOCK_SZ = 128;
 /* arg1 : pcapng path */
 int main(int argc, char *argv[]) {
-  // argv[0] is bin name already
   if (argc != 2) [[unlikely]] {
     return EINVAL;
   }
@@ -24,7 +25,6 @@ int main(int argc, char *argv[]) {
   if (fd == -1) [[unlikely]] {
     return errno;
   }
-  constexpr std::size_t hugepage_sz = 1 << 30; // 1 GiB
   int memfd = memfd_create("inf", MFD_HUGETLB | MFD_HUGE_1GB);
   if (memfd == -1) {
     return errno;
@@ -37,10 +37,10 @@ int main(int argc, char *argv[]) {
     return errno;
   }
 
-  void *mem =
-      mmap(virt, hugepage_sz, PROT_READ | PROT_WRITE,
-           MAP_FIXED | MAP_SHARED | MAP_POPULATE | MAP_HUGETLB | MAP_HUGE_1GB,
-           memfd, 0);
+  std::uint8_t *mem = (std::uint8_t *)mmap(
+      virt, hugepage_sz, PROT_READ | PROT_WRITE,
+      MAP_FIXED | MAP_SHARED | MAP_POPULATE | MAP_HUGETLB | MAP_HUGE_1GB, memfd,
+      0);
   void *mem2 =
       mmap((uint8_t *)virt + hugepage_sz, hugepage_sz, PROT_READ | PROT_WRITE,
            MAP_FIXED | MAP_SHARED | MAP_POPULATE | MAP_HUGETLB | MAP_HUGE_1GB,
@@ -48,15 +48,10 @@ int main(int argc, char *argv[]) {
   if (mem == MAP_FAILED | mem2 == MAP_FAILED) [[unlikely]] {
     return errno;
   }
-  memset(mem, 0, hugepage_sz);
-  std::uint8_t *p = reinterpret_cast<std::uint8_t *>(mem);
   const ulong file_sz = lseek(fd, 0, SEEK_END);
   if (file_sz == (ulong)-1)
     return errno;
-  // map_populate should already preventing page faults..
-  memset(p, 0, 1 << 30);
   struct io_uring_sqe *sqe;
-  struct io_uring_cqe *cqe;
   struct io_uring_params conf;
   memset(&conf, 0, sizeof(io_uring_params));
   // IOPOLL polls which core will receive the CQ. Because the SQ is sent by
@@ -68,9 +63,9 @@ int main(int argc, char *argv[]) {
       IORING_SETUP_IOPOLL /* TODO(doc): Maybe document IOPOLL requirements, such
                              as filesystem. BTRFS was not supported and XFS is
                              used for the pcap file.*/
-      ;
-  conf.sq_thread_cpu = 1;
-  conf.sq_thread_idle = 20000;
+      | IORING_SETUP_SINGLE_ISSUER;
+  conf.sq_thread_cpu = 2;
+  conf.sq_thread_idle = UINT32_MAX;
   struct io_uring ring;
   // TODO: some syscalls sets errno at err, some return the error code itself ?
   // Maybe standardize somehow, such as, a TEST() macro ?
@@ -81,7 +76,7 @@ int main(int argc, char *argv[]) {
   if (io_uring_register_files(&ring, &fd, 1) != 0) [[unlikely]] {
     return errno;
   }
-  struct iovec iovecs = {.iov_base = mem, .iov_len = hugepage_sz};
+  struct iovec iovecs = {.iov_base = virt, .iov_len = hugepage_sz * 2};
   err = io_uring_register_buffers(&ring, &iovecs, 1);
   if (err != 0) [[unlikely]] {
     return -err;
@@ -128,7 +123,6 @@ int main(int argc, char *argv[]) {
       // Send the packets to TX
       idx_pkt = 0;
     }
-    break;
   }
   return 0;
 }
