@@ -20,7 +20,7 @@ jobs:
     steps:
       - name: Install tools
         run: dnf install -y --setopt=install_weak_deps=False git clang-tools-extra nodejs npm pre-commit
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Run hooks on all files
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -34,7 +34,7 @@ jobs:
     steps:
       - name: Install toolchain
         run: dnf install -y --setopt=install_weak_deps=False clang compiler-rt mold cmake ninja-build pkgconf-pkg-config liburing-devel
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
       - name: Build
