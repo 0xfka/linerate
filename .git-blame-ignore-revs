@@ -1,0 +1,6 @@
+# Formatting-only commits, skipped by git blame.
+# GitHub uses this file automatically; locally run once:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# style: rename .clang_format to .clang-format so Google style applies
+3670b082e4dde2316300d92d3b94cc94143348e1

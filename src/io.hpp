@@ -1,10 +1,10 @@
 #pragma once
 #include <cstdint>
-constexpr std::uint32_t hugepage_sz = 1 << 30; // 1 GiB
+constexpr std::uint32_t hugepage_sz = 1 << 30;  // 1 GiB
 
 enum class block_state {
-  EMPTY,     // init state
-  PROCESSED, // TODO: match data processed if parser processed all
+  EMPTY,      // init state
+  PROCESSED,  // TODO: match data processed if parser processed all
   URING_REQUESTED,
   URING_COMPLETED
 };
@@ -18,11 +18,11 @@ struct bitmap {
    This aism to amortize PCIe latency of talking to the hardware.
  */
 constexpr std::uint32_t max_sectors_bytes =
-    128 * 1024; // /sys/block/<device>/queue/max_sectors_kb
-constexpr std::uint32_t nr_tags = 255; // Rb size between NVMe and software
+    128 * 1024;  // /sys/block/<device>/queue/max_sectors_kb
+constexpr std::uint32_t nr_tags = 255;  // Rb size between NVMe and software
 constexpr std::uint32_t max_read_bytes =
     max_sectors_bytes *
-    nr_tags; // max request size that can made per passing pcie
+    nr_tags;  // max request size that can made per passing pcie
 static_assert((max_read_bytes & 4095) == 0,
               "max read not aligned to NVMe sectors"); /* nvme sectors are
 typically 512 or 4096 */

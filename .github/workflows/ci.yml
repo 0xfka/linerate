@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Jobs run in a Fedora container so clang / clang-format / mold match the dev
+# machine; clang-format output differs between major versions.
+jobs:
+  pre-commit:
+    name: pre-commit hooks
+    runs-on: ubuntu-latest
+    container: fedora:45
+    steps:
+      - name: Install tools
+        run: dnf install -y --setopt=install_weak_deps=False git clang-tools-extra nodejs npm pre-commit
+      - uses: actions/checkout@v5
+      - name: Run hooks on all files
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          pre-commit run --all-files --show-diff-on-failure \
+            --config .githooks/.pre-commit-config.yaml
+
+  debug-build:
+    name: Debug build (ASan + UBSan)
+    runs-on: ubuntu-latest
+    container: fedora:45
+    steps:
+      - name: Install toolchain
+        run: dnf install -y --setopt=install_weak_deps=False clang compiler-rt mold cmake ninja-build pkgconf-pkg-config liburing-devel
+      - uses: actions/checkout@v5
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+      - name: Build
+        run: cmake --build build
