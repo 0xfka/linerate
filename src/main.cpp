@@ -8,14 +8,16 @@
 #include <sys/mman.h>  // hugepages
 #include <unistd.h>
 
+#include <cassert>
 #include <cerrno>
 #include <print>
 
 #include "common.hpp"
 #include "io.hpp"
+#include "memory.cpp"
 #include "parser.hpp"
 #include "pcapng.hpp"
-#include "uring_helpers.hpp"
+#include "uring.hpp"
 
 /* arg1 : pcapng path */
 int main(int argc, char* argv[]) {
@@ -26,61 +28,13 @@ int main(int argc, char* argv[]) {
   if (fd == -1) [[unlikely]] {
     return errno;
   }
-  int memfd = memfd_create("inf", MFD_HUGETLB | MFD_HUGE_1GB);
-  if (memfd == -1) {
-    return errno;
-  }
-  void* virt =
-      mmap(nullptr, 2 * hugepage_sz, PROT_NONE,
-           MAP_ANONYMOUS | MAP_PRIVATE | MAP_HUGETLB | MAP_HUGE_1GB, -1,
-           0);  // virtual memory address space
-  if (virt == MAP_FAILED) {
-    return errno;
-  }
+  std::uint8_t* virt = nullptr;
+  double_map_hugepage(virt);
 
-  std::uint8_t* mem = (std::uint8_t*)mmap(
-      virt, hugepage_sz, PROT_READ | PROT_WRITE,
-      MAP_FIXED | MAP_SHARED | MAP_POPULATE | MAP_HUGETLB | MAP_HUGE_1GB, memfd,
-      0);
-  void* mem2 =
-      mmap((uint8_t*)virt + hugepage_sz, hugepage_sz, PROT_READ | PROT_WRITE,
-           MAP_FIXED | MAP_SHARED | MAP_POPULATE | MAP_HUGETLB | MAP_HUGE_1GB,
-           memfd, 0);
-  if (mem == MAP_FAILED | mem2 == MAP_FAILED) [[unlikely]] {
-    return errno;
-  }
   const ulong file_sz = lseek(fd, 0, SEEK_END);
   if (file_sz == (ulong)-1) return errno;
-  struct io_uring_sqe* sqe;
-  struct io_uring_params conf;
-  memset(&conf, 0, sizeof(io_uring_params));
-  // IOPOLL polls which core will receive the CQ. Because the SQ is sent by
-  // our polling core, this core also polls for IO.
-  conf.flags =
-      IORING_SETUP_SQPOLL /* Poll SQ instead of waiting for a syscall
-                              to pick up */
-      | IORING_SETUP_SQ_AFF /* affinity */ |
-      IORING_SETUP_IOPOLL /* TODO(doc): Maybe document IOPOLL requirements, such
-                             as filesystem. BTRFS was not supported and XFS is
-                             used for the pcap file.*/
-      | IORING_SETUP_SINGLE_ISSUER;
-  conf.sq_thread_cpu = 2;
-  conf.sq_thread_idle = UINT32_MAX;
-  struct io_uring ring;
-  // TODO: some syscalls sets errno at err, some return the error code itself ?
-  // Maybe standardize somehow, such as, a TEST() macro ?
-  int err = io_uring_queue_init_params(BLOCK_SZ, &ring, &conf);
-  if (err != 0) [[unlikely]] {
-    return -err;
-  }
-  if (io_uring_register_files(&ring, &fd, 1) != 0) [[unlikely]] {
-    return errno;
-  }
-  struct iovec iovecs = {.iov_base = virt, .iov_len = hugepage_sz * 2};
-  err = io_uring_register_buffers(&ring, &iovecs, 1);
-  if (err != 0) [[unlikely]] {
-    return -err;
-  }
+  io_uring ring{};
+  init_uring(fd, ring, virt);
   sqe = io_uring_get_sqe(&ring);
   ulong read;
   std::uint32_t file_curr = 0;
