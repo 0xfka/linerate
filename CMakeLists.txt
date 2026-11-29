@@ -37,7 +37,7 @@ target_link_libraries(binary PRIVATE PkgConfig::LIBURING)
 
 
 target_compile_options(binary PRIVATE
-    -Wall -Wextra -g -fno-omit-frame-pointer
+    -Wall -Wextra -g -fno-omit-frame-pointer -flto
 )
-target_link_options(binary PRIVATE -fuse-ld=mold)
+target_link_options(binary PRIVATE -fuse-ld=mold -flto)
 
