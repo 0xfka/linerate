@@ -9,22 +9,14 @@ endif()
 project(pcapng_push LANGUAGES CXX)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(CMAKE_CXX_FLAGS_DEBUG "-O0 -ggdb")
-set(CMAKE_CXX_FLAGS_SANITIZE
-    "-Og -fsanitize=address,undefined")
+set(CMAKE_CXX_FLAGS_DEBUG "-O0 -ggdb -fsanitize=address,undefined")
 set(CMAKE_CXX_FLAGS_RELEASE
     "-O2 -DNDEBUG -march=native -flto=full -mtune=native -funroll-loops")
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build configuration" FORCE)
 endif()
-set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS Debug Sanitize Release)
-if(CMAKE_CONFIGURATION_TYPES)
-    list(APPEND CMAKE_CONFIGURATION_TYPES Sanitize)
-    list(REMOVE_DUPLICATES CMAKE_CONFIGURATION_TYPES)
-    set(CMAKE_CONFIGURATION_TYPES "${CMAKE_CONFIGURATION_TYPES}" CACHE STRING
-        "Available build configurations" FORCE)
-endif()
+set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS Debug Release)
 
 file(GLOB SOURCES CONFIGURE_DEPENDS
 
