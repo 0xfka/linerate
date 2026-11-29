@@ -1,23 +1,24 @@
-#include "uring_helpers.hpp"
-#include <cerrno>
 #include <errno.h>
 #include <fcntl.h>
-#include <liburing.h> // TODO: we really need 2 of io_uring libs ?
+#include <liburing.h>  // TODO: we really need 2 of io_uring libs ?
 #include <liburing/io_uring.h>
 #include <linux/memfd.h>
-#include <print>
-#include <stdio.h> // fopen syscall
+#include <stdio.h>  // fopen syscall
 #include <string.h>
-#include <sys/mman.h> // hugepages
+#include <sys/mman.h>  // hugepages
 #include <unistd.h>
+
+#include <cerrno>
+#include <print>
 
 #include "common.hpp"
 #include "io.hpp"
 #include "parser.hpp"
 #include "pcapng.hpp"
+#include "uring_helpers.hpp"
 
 /* arg1 : pcapng path */
-int main(int argc, char *argv[]) {
+int main(int argc, char* argv[]) {
   if (argc != 2) [[unlikely]] {
     return EINVAL;
   }
@@ -29,29 +30,28 @@ int main(int argc, char *argv[]) {
   if (memfd == -1) {
     return errno;
   }
-  void *virt =
+  void* virt =
       mmap(nullptr, 2 * hugepage_sz, PROT_NONE,
            MAP_ANONYMOUS | MAP_PRIVATE | MAP_HUGETLB | MAP_HUGE_1GB, -1,
-           0); // virtual memory address space
+           0);  // virtual memory address space
   if (virt == MAP_FAILED) {
     return errno;
   }
 
-  std::uint8_t *mem = (std::uint8_t *)mmap(
+  std::uint8_t* mem = (std::uint8_t*)mmap(
       virt, hugepage_sz, PROT_READ | PROT_WRITE,
       MAP_FIXED | MAP_SHARED | MAP_POPULATE | MAP_HUGETLB | MAP_HUGE_1GB, memfd,
       0);
-  void *mem2 =
-      mmap((uint8_t *)virt + hugepage_sz, hugepage_sz, PROT_READ | PROT_WRITE,
+  void* mem2 =
+      mmap((uint8_t*)virt + hugepage_sz, hugepage_sz, PROT_READ | PROT_WRITE,
            MAP_FIXED | MAP_SHARED | MAP_POPULATE | MAP_HUGETLB | MAP_HUGE_1GB,
            memfd, 0);
   if (mem == MAP_FAILED | mem2 == MAP_FAILED) [[unlikely]] {
     return errno;
   }
   const ulong file_sz = lseek(fd, 0, SEEK_END);
-  if (file_sz == (ulong)-1)
-    return errno;
-  struct io_uring_sqe *sqe;
+  if (file_sz == (ulong)-1) return errno;
+  struct io_uring_sqe* sqe;
   struct io_uring_params conf;
   memset(&conf, 0, sizeof(io_uring_params));
   // IOPOLL polls which core will receive the CQ. Because the SQ is sent by
@@ -91,38 +91,38 @@ int main(int argc, char *argv[]) {
   io_uring_submit(&ring);
   err = io_uring_wait_cqe(&ring, &cqe);
   if (err != 0) [[unlikely]] {
-    return err; // if not zero, res is invalid.
+    return err;  // if not zero, res is invalid.
   }
   if (cqe->res < 0) [[unlikely]] {
     return -cqe->res;
   }
   std::array<std::span<const uint8_t>, 64> pkts;
   std::uint32_t truncated_pkt_cnt = 0;
-  std::uint8_t idx_pkt = 0; //  batch idx, if 64, send to TX
+  std::uint8_t idx_pkt = 0;  //  batch idx, if 64, send to TX
   // is this generated a jump table ?
-  HeaderBlockPrefix *&prefix = (HeaderBlockPrefix *&)p;
+  HeaderBlockPrefix*& prefix = (HeaderBlockPrefix*&)p;
   switch (prefix->block_type) {
-  case e_shb_block_type:
-    p += prefix->block_total_length;
-    break;
-  case e_idb_block_type:
-    p += prefix->block_total_length;
-    break;
-  case e_epb_block_type:
-    std::uint8_t send = p_epb(p, pkts, truncated_pkt_cnt, idx_pkt);
-    EnhancedPacketBlock *epb = (EnhancedPacketBlock *)p;
-    p += epb->block_total_length;
-    /* This check cannot be branchless because writing to TX of a NIC cannot
-       safely execute. This path will only be true at every 64 packets, at the
-       exact 64th iter. Leftover packets after all the pcapng is parsed can be
-       handled at another check. This code should be easy to predict for the
-       branch predictor after learned, there's no compiler hints that says
-       "enter this branch every 64th time you saw it" as researched.
-    */
-    if (send == 1) {
-      // Send the packets to TX
-      idx_pkt = 0;
-    }
+    case e_shb_block_type:
+      p += prefix->block_total_length;
+      break;
+    case e_idb_block_type:
+      p += prefix->block_total_length;
+      break;
+    case e_epb_block_type:
+      std::uint8_t send = p_epb(p, pkts, truncated_pkt_cnt, idx_pkt);
+      EnhancedPacketBlock* epb = (EnhancedPacketBlock*)p;
+      p += epb->block_total_length;
+      /* This check cannot be branchless because writing to TX of a NIC cannot
+         safely execute. This path will only be true at every 64 packets, at the
+         exact 64th iter. Leftover packets after all the pcapng is parsed can be
+         handled at another check. This code should be easy to predict for the
+         branch predictor after learned, there's no compiler hints that says
+         "enter this branch every 64th time you saw it" as researched.
+      */
+      if (send == 1) {
+        // Send the packets to TX
+        idx_pkt = 0;
+      }
   }
   return 0;
 }
