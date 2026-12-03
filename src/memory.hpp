@@ -7,6 +7,7 @@
 #include <cassert>
 #include <cstddef>
 
+#include "common.hpp"
 #include "io.hpp"
 /* supports 2 MiB for testing purposes, which allows us to go parallel on tests
    & more likely to run on GitHub hosted CI */
@@ -26,15 +27,11 @@ class double_map_hugepage {
  public:
   double_map_hugepage() noexcept
       : memfd(memfd_create("inf", MFD_HUGETLB | mfd_huge)) {
-    if (memfd == -1) {
-      abort();
-    }
+    LN_CHECK(memfd != -1);
     auto* virt_mapping = static_cast<std::byte*>(
         mmap(nullptr, 2UL * PageSz, PROT_READ | PROT_WRITE,
              MAP_ANONYMOUS | MAP_PRIVATE | MAP_HUGETLB | map_huge, -1, 0));
-    if (virt_mapping == MAP_FAILED) {
-      abort();
-    }
+    LN_CHECK(virt_mapping != MAP_FAILED);
 
     phy_mem = static_cast<std::byte*>(
         mmap(virt_mapping, PageSz, PROT_READ | PROT_WRITE,
@@ -44,19 +41,13 @@ class double_map_hugepage {
         mmap(virt_mapping + PageSz, PageSz, PROT_READ | PROT_WRITE,
              MAP_FIXED | MAP_SHARED | MAP_POPULATE | MAP_HUGETLB | map_huge,
              memfd, 0));
-    if (phy_mem == MAP_FAILED || phy2 == MAP_FAILED) [[unlikely]] {
-      abort();
-    }
+    LN_CHECK(phy_mem != MAP_FAILED && phy2 != MAP_FAILED);
     virt_mem = virt_mapping;
   };
   operator std::byte*() const { return virt_mem; }
   ~double_map_hugepage() noexcept {
-    if (close(memfd) != 0) [[unlikely]] {
-      abort();
-    }
-    if (munmap(virt_mem, PageSz * 2UL) != 0) [[unlikely]] {
-      abort();
-    }
+    LN_CHECK(close(memfd) == 0);
+    LN_CHECK(munmap(virt_mem, PageSz * 2UL) == 0);
   }
   double_map_hugepage(const double_map_hugepage&) = delete;
   double_map_hugepage& operator=(const double_map_hugepage&) = delete;

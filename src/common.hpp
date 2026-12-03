@@ -2,9 +2,22 @@
 #include <fcntl.h>
 
 #include <boost/align/detail/aligned_alloc_posix.hpp>
+#include <cassert>
 #include <cstddef>
+#include <cstdlib>
 #include <exception>
 #include <span>
+
+#define LN_ASSUME(...)         \
+  do {                         \
+    assert((__VA_ARGS__));     \
+    [[assume((__VA_ARGS__))]]; \
+  } while (0)
+#define LN_CHECK(...)                \
+  do {                               \
+    if (!(__VA_ARGS__)) [[unlikely]] \
+      std::abort();                  \
+  } while (0)
 class ln_alloc {
  private:
   std::byte* ptr = nullptr;
@@ -29,9 +42,7 @@ class ln_fd {
  public:
   explicit ln_fd(const char* file_p) noexcept
       : fd(open(file_p, O_RDONLY | O_DIRECT)) {
-    if (fd == -1) [[unlikely]] {
-      abort();
-    }
+    LN_CHECK(fd != -1);
   }
   ~ln_fd() noexcept { close(fd); }
   explicit operator const int() const noexcept { return fd; }
