@@ -1,0 +1,3 @@
+InheritParentConfig: true
+# gtest's child classes needs to access our custom init class, so protected is used.
+Checks: '-cppcoreguidelines-non-private-member-variables-in-classes,-misc-non-private-member-variables-in-classes'
