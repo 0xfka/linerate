@@ -67,12 +67,14 @@ class uring_test : public ::testing::Test {
 };
 
 TEST_F(uring_test, first_send_requests_all_blocks) {
-  ring->uring_batch_send_cqe(0);
+  std::uint16_t block_ct_processed = 0;
+  ring->uring_batch_send_sqe(block_ct_processed);
   ASSERT_EQ(wait_for_completions(BLOCK_CNT, std::chrono::seconds(2)), 1);
 }
 
 TEST_F(uring_test, all_blocks_complete_and_match_file) {
-  ring->uring_batch_send_cqe(0);
+  std::uint16_t block_ct_processed = 0;
+  ring->uring_batch_send_sqe(block_ct_processed);
   ASSERT_EQ(wait_for_completions(BLOCK_CNT, std::chrono::seconds(2)), 1);
 
   const ln_fd fdobj(uring_test_file());
