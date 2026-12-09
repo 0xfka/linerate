@@ -1,3 +1,4 @@
+# pro-type-vararg is disabled because it flags open()
 Checks: >
   bugprone-*,
   cppcoreguidelines-*,
@@ -5,5 +6,6 @@ Checks: >
   performance-*,
   -modernize-use-trailing-return-type,
   -cppcoreguidelines-pro-bounds-pointer-arithmetic,
-  -cppcoreguidelines-pro-bounds-constant-array-index
-  -cppcoreguidelines-pro-type-vararg # even not allowing us to run open()
+  -cppcoreguidelines-pro-bounds-constant-array-index,
+  -cppcoreguidelines-pro-type-vararg,
+  -cppcoreguidelines-avoid-do-while
