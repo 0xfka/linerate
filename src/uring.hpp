@@ -33,7 +33,7 @@ class uring_state {
         bm(block_meta),
         block_sz(virt.size_bytes() / block_cnt),
         block_ct_init(block_cnt) {
-    LN_ASSUME(boost::alignment::is_aligned(mem.data(), 4096));
+    assert(boost::alignment::is_aligned(mem.data(), 4096));
     io_uring_params conf = {};
     // IOPOLL polls which core will receive the CQ. Because the SQ is sent by
     // our polling core, this core also polls for IO.
@@ -67,18 +67,17 @@ class uring_state {
       std::uint16_t& block_ct_processed) noexcept {
     const std::uint32_t sq_left = io_uring_sq_space_left(&ring);
     const std::uint32_t required_sqe_cnt = block_ct_processed + block_ct_init;
-    LN_ASSUME(required_sqe_cnt <= BLOCK_CNT &&
-              "Calculated SQ cannot be bigger than total block count");
+    assert(required_sqe_cnt <= BLOCK_CNT &&
+           "Calculated SQ cannot be bigger than total block count");
 
     const std::uint32_t iter =
         sq_left >= required_sqe_cnt ? required_sqe_cnt : 0;
     for (std::uint32_t i = 0; i < iter; i++) {
       sqe = io_uring_get_sqe(&ring);
-      LN_ASSUME(
-          sqe != nullptr &&
-          "SQE is NULL. Required SQ count doesn't matches the iteration.");
-      LN_ASSUME((last_requested & (block_sz - 1)) == 0 &&
-                "Request offset is not on a block boundary");
+      assert(sqe != nullptr &&
+             "SQE is NULL. Required SQ count doesn't matches the iteration.");
+      assert((last_requested & (block_sz - 1)) == 0 &&
+             "Request offset is not on a block boundary");
       io_uring_prep_read_fixed(sqe, 0, mem.data() + last_requested, block_sz,
                                file_req_curr, 0);
       file_req_curr += block_sz;
@@ -87,8 +86,8 @@ class uring_state {
       bm[block_idx].state == block_state::PROCESSED ? block_ct_processed-- : 0;
       bm[block_idx].state = block_state::URING_REQUESTED;
 
-      LN_ASSUME(last_requested + block_sz < (mem.size_bytes() * 2) &&
-                "Read request out of memory boundary");
+      assert(last_requested + block_sz < (mem.size_bytes() * 2) &&
+             "Read request out of memory boundary");
       last_requested += block_sz;
       last_requested &= (mem.size_bytes() - 1);
       io_uring_sqe_set_flags(sqe, IOSQE_FIXED_FILE);
@@ -103,8 +102,8 @@ class uring_state {
     std::array<io_uring_cqe*, BLOCK_CNT> batch_cqes{};
     const std::uint16_t num =
         io_uring_peek_batch_cqe(&ring, batch_cqes.data(), cnt_cqe);
-    LN_ASSUME(num >= 0);
-    LN_ASSUME(num == cnt_cqe || num < BLOCK_CNT && "CQ count doesn't match");
+    assert(num >= 0);
+    assert(num == cnt_cqe || num < BLOCK_CNT && "CQ count doesn't match");
 
     /* Problem : Given sz is 1 GiB, and 1 read is 32 MiB, since
        CQE's are async, following scenario is possible :
@@ -119,17 +118,16 @@ class uring_state {
      */
     for (std::uint32_t i = 0; i < cnt_cqe; i++) {
       const unsigned int curr_block_idx = batch_cqes[i]->user_data;
-      LN_ASSUME(batch_cqes[i]->res > 0);
-      LN_ASSUME(bm[curr_block_idx].state == block_state::URING_REQUESTED);
+      assert(batch_cqes[i]->res > 0);
+      assert(bm[curr_block_idx].state == block_state::URING_REQUESTED);
       bm[curr_block_idx].state = block_state::URING_COMPLETED;
       bm[curr_block_idx].valid_bytes = batch_cqes[i]->res;
-      LN_ASSUME(
-          bm[curr_block_idx].valid_bytes != block_sz
-              ? !(bm[curr_block_idx + 1 & (BLOCK_CNT - 1)].valid_bytes > 0)
-              : 1 && "Block after EOF has valid data");
-      LN_ASSUME(batch_cqes[i]->res < block_sz
-                    ? file_req_curr + batch_cqes[i]->res == f_sz
-                    : 1);
+      assert(bm[curr_block_idx].valid_bytes != block_sz
+                 ? !(bm[curr_block_idx + 1 & (BLOCK_CNT - 1)].valid_bytes > 0)
+                 : 1 && "Block after EOF has valid data");
+      assert(batch_cqes[i]->res < block_sz
+                 ? file_req_curr + batch_cqes[i]->res == f_sz
+                 : 1);
       io_uring_cqe_seen(&ring, batch_cqes[i]);
     }
     return cnt_cqe;

@@ -8,11 +8,6 @@
 #include <exception>
 #include <span>
 
-#define LN_ASSUME(...)         \
-  do {                         \
-    assert((__VA_ARGS__));     \
-    [[assume((__VA_ARGS__))]]; \
-  } while (0)
 #define LN_CHECK(...)                \
   do {                               \
     if (!(__VA_ARGS__)) [[unlikely]] \
