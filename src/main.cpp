@@ -12,6 +12,7 @@
 #include <cerrno>
 #include <print>
 
+#include "bench_stats.hpp"
 #include "common.hpp"
 #include "io.hpp"
 #include "memory.cpp"
@@ -35,6 +36,9 @@ int main(int argc, char* argv[]) {
   if (file_sz == (ulong)-1) return errno;
   io_uring ring{};
   init_uring(fd, ring, virt);
+  ln_bench bench;
+  std::uint64_t pkt_cnt = 0;
+  bench.begin();
   sqe = io_uring_get_sqe(&ring);
   ulong read;
   std::uint32_t file_curr = 0;
@@ -64,6 +68,7 @@ int main(int argc, char* argv[]) {
       break;
     case e_epb_block_type:
       std::uint8_t send = p_epb(p, pkts, truncated_pkt_cnt, idx_pkt);
+      ++pkt_cnt;
       EnhancedPacketBlock* epb = (EnhancedPacketBlock*)p;
       p += epb->block_total_length;
       /* This check cannot be branchless because writing to TX of a NIC cannot
@@ -78,5 +83,6 @@ int main(int argc, char* argv[]) {
         idx_pkt = 0;
       }
   }
+  bench.end(pkt_cnt, file_sz);
   return 0;
 }

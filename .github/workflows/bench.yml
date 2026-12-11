@@ -1,0 +1,73 @@
+name: Bench
+
+# Runs on the self-hosted bare-metal box (label: bench). Setup: docs/benchmarking.md
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Baseline ref (default: latest v* tag before HEAD, else previous commit)"
+        required: false
+
+# One benchmark at a time on the box; queue instead of cancelling.
+concurrency:
+  group: bench
+  cancel-in-progress: false
+
+permissions:
+  contents: write # push to the bench-results branch
+
+jobs:
+  bench:
+    # Fork PRs never reach the self-hosted machine.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, linux, bench]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0 # tags + baseline history
+
+      - name: Benchmark
+        env:
+          BENCH_BASE: ${{ inputs.base }}
+          BENCH_FALLBACK_BASE: ${{ github.event.pull_request.base.sha }}
+        run: bench/run.sh "$RUNNER_TEMP/bench"
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/bench/report
+          if-no-files-found: ignore
+
+      # Actions logs expire; master results are kept on the bench-results branch.
+      - name: Archive to bench-results
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          dir="$RUNNER_TEMP/bench-results"
+          rm -rf "$dir"
+          git worktree prune
+          if git fetch origin bench-results; then
+            git worktree add "$dir" FETCH_HEAD
+            git -C "$dir" switch -C bench-results
+          else
+            git worktree add --detach "$dir"
+            git -C "$dir" checkout --orphan bench-results
+            git -C "$dir" rm -rfq .
+          fi
+          mkdir -p "$dir/results/$SHA"
+          cp -r "$RUNNER_TEMP/bench/report/." "$dir/results/$SHA/"
+          cd "$dir"
+          git add -A
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "bench: $SHA"
+          git push origin bench-results
+          cd - && git worktree remove --force "$dir"
