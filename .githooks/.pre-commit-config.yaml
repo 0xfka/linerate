@@ -8,6 +8,7 @@ repos:
         entry: clang-format -i
         language: system
         types_or: [c, c++]
+        exclude: ^third_party/
       - id: prettier-markdown
         name: prettier (Markdown)
         entry: prettier --write
