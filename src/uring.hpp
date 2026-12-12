@@ -2,7 +2,6 @@
 #include <liburing.h>
 #include <liburing/io_uring.h>
 
-#include <boost/align/is_aligned.hpp>
 #include <cassert>
 #include <cstdint>
 #include <cstdlib>
@@ -33,7 +32,7 @@ class uring_state {
         bm(block_meta),
         block_sz(virt.size_bytes() / block_cnt),
         block_ct_init(block_cnt) {
-    assert(boost::alignment::is_aligned(mem.data(), 4096));
+    assert((reinterpret_cast<std::uintptr_t>(mem.data()) & (4096 - 1)) == 0);
     io_uring_params conf = {};
     // IOPOLL polls which core will receive the CQ. Because the SQ is sent by
     // our polling core, this core also polls for IO.

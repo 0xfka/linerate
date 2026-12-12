@@ -80,8 +80,8 @@ TEST_F(uring_test, all_blocks_complete_and_match_file) {
   const ln_fd fdobj(uring_test_file());
   const auto plain = static_cast<const int>(fdobj);
   ASSERT_NE(plain, -1);
-  ln_alloc allocobj(4096, block_sz);
-  auto expect = static_cast<std::span<std::byte>>(allocobj);
+  static std::array<std::byte, block_sz> expect_storage;
+  std::span<std::byte> expect(expect_storage);
   std::memset(expect.data(), 9, expect.size_bytes());
   for (std::uint64_t idx = 0; idx < BLOCK_CNT; ++idx) {
     EXPECT_EQ(bm[idx].state, block_state::URING_COMPLETED);
