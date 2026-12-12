@@ -65,3 +65,17 @@ target_compile_options(binary PRIVATE
 )
 target_link_options(binary PRIVATE -fuse-ld=mold -flto)
 
+# pcapng generator, same flags as linerate
+add_executable(pcapng_gen tools/pcapng_gen.cpp)
+set_target_properties(pcapng_gen PROPERTIES
+
+    CXX_STANDARD 23
+    CXX_STANDARD_REQUIRED YES
+    CXX_EXTENSIONS NO
+)
+target_link_libraries(pcapng_gen PRIVATE PkgConfig::LIBURING)
+target_compile_options(pcapng_gen PRIVATE
+    -Wall -Wextra -g -fno-omit-frame-pointer -flto -fno-rtti -fno-exceptions
+)
+target_link_options(pcapng_gen PRIVATE -fuse-ld=mold -flto)
+
