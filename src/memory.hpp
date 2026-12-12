@@ -6,6 +6,7 @@
 #include <bit>
 #include <cassert>
 #include <cstddef>
+#include <span>
 
 #include "common.hpp"
 #include "io.hpp"
@@ -53,4 +54,22 @@ class double_map_hugepage {
   double_map_hugepage& operator=(const double_map_hugepage&) = delete;
   double_map_hugepage(double_map_hugepage&&) = delete;
   double_map_hugepage& operator=(double_map_hugepage&&) = delete;
+};
+
+class hugepage_2mib {
+  std::byte* ptr;
+
+ public:
+  hugepage_2mib() noexcept
+      : ptr(static_cast<std::byte*>(mmap(
+            nullptr, 1 << 21, PROT_READ | PROT_WRITE,
+            MAP_ANONYMOUS | MAP_PRIVATE | MAP_HUGETLB | MAP_HUGE_2MB, -1, 0))) {
+    LN_CHECK(ptr != MAP_FAILED);
+  }
+  ~hugepage_2mib() noexcept { LN_CHECK(munmap(ptr, 1 << 21) == 0); }
+  hugepage_2mib(const hugepage_2mib&) = delete;
+  hugepage_2mib& operator=(const hugepage_2mib&) = delete;
+  hugepage_2mib(hugepage_2mib&&) = delete;
+  hugepage_2mib& operator=(hugepage_2mib&&) = delete;
+  operator std::span<std::byte>() const noexcept { return {ptr, 1 << 21}; }
 };
