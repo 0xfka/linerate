@@ -1,11 +1,11 @@
 #include <fcntl.h>
 #include <liburing.h>
-#include <sys/mman.h>  // hugepages
+#include <sys/mman.h>
 #include <unistd.h>
 
 #include <cassert>
 #include <cerrno>
-#include <cstdio>  // fopen syscall
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -50,10 +50,10 @@ int main(int argc, char* argv[]) {
    - If received data is not equal to 1 block len, it must be EOF.
    ...
    PARSER: Current parsed byte ( at hugepage, wraps around )
-   We can switch to second 1 GiB for the remaining bytes required for
+   We can switch to the second mapping for the remaining bytes required for
    one continuous data. After that, the curr can wrap around to hugepage size.
    To be more clear, it will physically wrap around and read/write to the start
-   of the 1 GiB, with no operations required. Invariants :
+   of the hugepage, with no operations required. Invariants :
    - If Current block != previous block after parsing 1 continuous data, it MUST
    mean we are at the next block.
    - If curr block is not equal to previous after parsing a block,
@@ -76,7 +76,7 @@ int main(int argc, char* argv[]) {
 
   /* received_cqes index is incremented on every uring completed and decremented
   on every increment on can_parse. This allows us to know how much of blocks we
-  should check. an example scenario : parsed_curr is in the middle of block
+  should check. an example scenario : parser_curr is in the middle of block
   index 5. We received 5 CQE's , 5 to 8, and 11, 13. We can go until 5 to 8.
   Last index is 8. The second CQ arrives. 3 CQE's. 9, 10, 12. Now if we do a
   loop on how many CQE's we received, we would stop at 8 (last index ) + 3(
@@ -112,12 +112,10 @@ int main(int argc, char* argv[]) {
       const auto* const prefix =
           std::start_lifetime_as<struct HeaderBlockPrefix>(mem + parser_curr);
       if (prefix->block_total_length > can_parse) [[unlikely]] {
-        // reading 16 bytes before then where should be readed.
         assert(prefix->block_total_length < hugepage_sz &&
                "Block is bigger than hugepage");
         break;
       }
-      // temp
       if (prefix->block_total_length < can_parse) [[unlikely]] {
         std::uint32_t len_end = 0;
         memcpy(
@@ -155,17 +153,6 @@ int main(int argc, char* argv[]) {
              * packet's other half can be at other block practically )
              */
             idx_pkt = 0;
-            /*
-            if (file_processed_curr > hugepage_sz) {
-              std::println("####### NEW ITER #######");
-              for (std::uint32_t i =  0; i < batch_pkt; i++) {
-                std::println("index : {} offset : {} sz : {}, truncated flag :
-            {}" ,i, pkts[i].file_offset, pkts[i].sz, pkts[i].truncated);
-              }
-              std::println("####### END #######");
-              std::memset(pkts, 0, batch_pkt * sizeof(pkts[0]));
-            }
-            */
           }
           break;
       }

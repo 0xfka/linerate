@@ -20,8 +20,7 @@ class uring_state {
   std::uint16_t block_ct_init = BLOCK_CNT;
   std::uint8_t eof_flag = 0;
 
-  // maybe hold block ID for following ;
-  std::uint8_t next_block_to_request = 0;  // inside mem
+  std::uint8_t next_block_to_request = 0;
   std::uint64_t file_req_curr = 0;
 
  public:
@@ -30,12 +29,11 @@ class uring_state {
       : f_sz(lseek(fd, 0, SEEK_END)), mem(virt), bm(block_meta) {
     assert((reinterpret_cast<std::uintptr_t>(mem.data()) & (4096 - 1)) == 0);
     io_uring_params conf = {};
-    // IOPOLL polls which core will receive the CQ. Because the SQ is sent by
-    // our polling core, this core also polls for IO.
     conf.flags = IORING_SETUP_SQPOLL /* Poll SQ instead of waiting for a syscall
                                          to pick up */
                  | IORING_SETUP_SQ_AFF /* affinity */ |
 #ifdef NDEBUG
+                 // busy-poll for completions instead of waiting for IRQs
                  IORING_SETUP_IOPOLL |
 #endif  // requires grub configuration and supported FS to run.
                  IORING_SETUP_SINGLE_ISSUER;
@@ -100,10 +98,10 @@ class uring_state {
         io_uring_peek_batch_cqe(&ring, batch_cqes.data(), cnt_cqe);
     assert(num == cnt_cqe || num < BLOCK_CNT && "CQ count doesn't match");
 
-    /* Problem : Given sz is 1 GiB, and 1 read is 32 MiB, since
+    /* Problem : Given 1 read is 1 block, since
        CQE's are async, following scenario is possible :
-       cqe[1] = start offset : 32 MiB stop offset : 64 MiB, ready to process.
-       cqe[2] = start offset : 0 MiB, stop offset : 32 MiB, ''
+       cqe[1] = block 1, ready to process.
+       cqe[2] = block 0, ''
        In this case, the parse should be end of second block, but to keep the
        track, we have metadata for every block.
        The loop needs to increase until it sees a byte not ready to parse,

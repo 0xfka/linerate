@@ -12,9 +12,7 @@ struct pkt_data {
 };
 
 /* Enhanced packet block
-   The main structure that holds the packet data.
-
-   If returns 1, send batch via TX */
+   The main structure that holds the packet data. */
 [[gnu::always_inline]] inline std::uint8_t p_epb(std::byte* p, pkt_data* pkts,
                                                  std::uint32_t& idx_pkt) {
   const auto* epb = std::start_lifetime_as<EnhancedPacketBlock>(p);

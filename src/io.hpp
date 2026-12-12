@@ -13,7 +13,7 @@ enum class block_state : std::uint8_t {
   URING_COMPLETED
 };
 
-// At 1 GiB hugepage, each maximum NVMe read size is logically a block.
+// Each block is hugepage_sz / BLOCK_CNT bytes, filled by one io_uring read.
 struct block_metadata {
   block_state state = block_state::INIT;
   std::uint32_t valid_bytes = 0;
