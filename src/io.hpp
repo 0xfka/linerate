@@ -1,8 +1,17 @@
 #pragma once
 #include <cstdint>
-constexpr std::uint32_t hugepage_sz = 1 << 30;  // 1 GiB
+#ifdef NDEBUG
+constexpr std::uint32_t hugepage_sz = 1 << 30;
+#else
+constexpr std::uint32_t hugepage_sz = 1 << 21;
+#endif
 
-enum class block_state { INIT, PROCESSED, URING_REQUESTED, URING_COMPLETED };
+enum class block_state : std::uint8_t {
+  INIT,
+  PROCESSED,
+  URING_REQUESTED,
+  URING_COMPLETED
+};
 
 // At 1 GiB hugepage, each maximum NVMe read size is logically a block.
 struct block_metadata {

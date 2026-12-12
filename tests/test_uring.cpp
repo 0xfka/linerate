@@ -24,14 +24,11 @@ static const char* uring_test_file() {
   return std::getenv("LINERATE_URING_FILE");
 }
 
-constexpr std::size_t page_sz = 1UL << 21;
-constexpr std::size_t block_sz = page_sz / BLOCK_CNT;
-
 class uring_test : public ::testing::Test {
  protected:
   int fd = -1;
   std::uint64_t file_sz = 0;
-  std::optional<double_map_hugepage<page_sz>> memobj;
+  std::optional<double_map_hugepage<hugepage_sz>> memobj;
   std::byte* mem = nullptr;
   std::array<block_metadata, BLOCK_CNT> bm{};
   std::optional<uring_state> ring;
@@ -45,12 +42,12 @@ class uring_test : public ::testing::Test {
       GTEST_SKIP() << "cannot open " << uring_test_file();
     }
     file_sz = lseek(fd, 0, SEEK_END);
-    if (file_sz < page_sz) {
+    if (file_sz < hugepage_sz) {
       GTEST_SKIP() << uring_test_file() << " is smaller than one full buffer";
     }
     memobj.emplace();
     mem = *memobj;
-    ring.emplace(fd, std::span<std::byte>(mem, page_sz), BLOCK_CNT,
+    ring.emplace(fd, std::span<std::byte>(mem, hugepage_sz),
                  std::span<block_metadata>(bm));
   }
 
@@ -80,7 +77,7 @@ TEST_F(uring_test, all_blocks_complete_and_match_file) {
   const ln_fd fdobj(uring_test_file());
   const auto plain = static_cast<const int>(fdobj);
   ASSERT_NE(plain, -1);
-  static std::array<std::byte, block_sz> expect_storage;
+  static std::array<std::byte, bytes_per_block> expect_storage;
   std::span<std::byte> expect(expect_storage);
   std::memset(expect.data(), 9, expect.size_bytes());
   for (std::uint64_t idx = 0; idx < BLOCK_CNT; ++idx) {
@@ -88,10 +85,10 @@ TEST_F(uring_test, all_blocks_complete_and_match_file) {
     EXPECT_EQ(bm[idx].valid_bytes, expect.size_bytes());
     ASSERT_EQ(pread(plain, expect.data(), expect.size_bytes(),
                     idx * expect.size_bytes()),
-              block_sz);
-    EXPECT_EQ(
-        std::memcmp(mem + (idx * block_sz), expect.data(), expect.size_bytes()),
-        0);
+              bytes_per_block);
+    EXPECT_EQ(std::memcmp(mem + (idx * bytes_per_block), expect.data(),
+                          expect.size_bytes()),
+              0);
   }
   close(plain);
 }

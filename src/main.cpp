@@ -1,82 +1,201 @@
-#include <errno.h>
 #include <fcntl.h>
-#include <liburing.h>  // TODO: we really need 2 of io_uring libs ?
-#include <liburing/io_uring.h>
-#include <linux/memfd.h>
-#include <stdio.h>  // fopen syscall
-#include <string.h>
+#include <liburing.h>
 #include <sys/mman.h>  // hugepages
 #include <unistd.h>
 
 #include <cassert>
 #include <cerrno>
-#include <print>
+#include <cstdio>  // fopen syscall
+#include <cstdlib>
+#include <cstring>
+#include <memory>
 
 #include "common.hpp"
 #include "io.hpp"
-#include "memory.cpp"
+#include "memory.hpp"
 #include "parser.hpp"
 #include "pcapng.hpp"
 #include "uring.hpp"
 
 /* arg1 : pcapng path */
 int main(int argc, char* argv[]) {
-  if (argc != 2) [[unlikely]] {
-    return EINVAL;
-  }
+  LN_CHECK(argc == 2);
   const int fd = open(argv[1], O_RDONLY | O_DIRECT);
-  if (fd == -1) [[unlikely]] {
-    return errno;
-  }
-  std::uint8_t* virt = nullptr;
-  double_map_hugepage(virt);
+  LN_CHECK(fd != -1);
+  double_map_hugepage memobj;
+  std::byte* mem = memobj;
+  const std::uint64_t file_sz = lseek(fd, 0, SEEK_END);
+  if (file_sz == -1U) return errno;
 
-  const ulong file_sz = lseek(fd, 0, SEEK_END);
-  if (file_sz == (ulong)-1) return errno;
-  io_uring ring{};
-  init_uring(fd, ring, virt);
-  sqe = io_uring_get_sqe(&ring);
-  ulong read;
-  std::uint32_t file_curr = 0;
-  read = hugepage_sz + file_curr > file_sz ? file_sz - file_curr : hugepage_sz;
-  io_uring_prep_read_fixed(sqe, 0, mem, read, file_curr, 0);
-  file_curr += read;
-  io_uring_sqe_set_flags(sqe, IOSQE_FIXED_FILE);
-  io_uring_submit(&ring);
-  err = io_uring_wait_cqe(&ring, &cqe);
-  if (err != 0) [[unlikely]] {
-    return err;  // if not zero, res is invalid.
-  }
-  if (cqe->res < 0) [[unlikely]] {
-    return -cqe->res;
-  }
-  std::array<std::span<const uint8_t>, 64> pkts;
-  std::uint32_t truncated_pkt_cnt = 0;
-  std::uint8_t idx_pkt = 0;  //  batch idx, if 64, send to TX
-  // is this generated a jump table ?
-  HeaderBlockPrefix*& prefix = (HeaderBlockPrefix*&)p;
-  switch (prefix->block_type) {
-    case e_shb_block_type:
-      p += prefix->block_total_length;
-      break;
-    case e_idb_block_type:
-      p += prefix->block_total_length;
-      break;
-    case e_epb_block_type:
-      std::uint8_t send = p_epb(p, pkts, truncated_pkt_cnt, idx_pkt);
-      EnhancedPacketBlock* epb = (EnhancedPacketBlock*)p;
-      p += epb->block_total_length;
-      /* This check cannot be branchless because writing to TX of a NIC cannot
-         safely execute. This path will only be true at every 64 packets, at the
-         exact 64th iter. Leftover packets after all the pcapng is parsed can be
-         handled at another check. This code should be easy to predict for the
-         branch predictor after learned, there's no compiler hints that says
-         "enter this branch every 64th time you saw it" as researched.
-      */
-      if (send == 1) {
-        // Send the packets to TX
-        idx_pkt = 0;
+  // bm + pkts share one page: single core, no false sharing.
+  hugepage_2mib m_memobj;
+  auto metadata_mem = static_cast<std::span<std::byte>>(m_memobj);
+  auto bm_bytes = metadata_mem.subspan(0, sizeof(block_metadata) * BLOCK_CNT);
+  auto pkts_bytes = metadata_mem.subspan(sizeof(block_metadata) * BLOCK_CNT,
+                                         sizeof(pkt_data) * batch_pkt);
+
+  auto* bm = reinterpret_cast<block_metadata*>(bm_bytes.data());
+  auto* pkts = reinterpret_cast<pkt_data*>(pkts_bytes.data());
+  std::uninitialized_value_construct_n(bm, BLOCK_CNT);
+  std::uninitialized_value_construct_n(pkts, batch_pkt);
+
+  uring_state Uring(fd, std::span<std::byte>(mem, hugepage_sz),
+                    std::span<block_metadata>(bm, BLOCK_CNT));
+
+  /* State machine, by components :
+   I/O : REQUESTED/COMPLETED
+   Invariants :
+   - If received CQE for x block, x must be at REQUESTED state before writing
+   completed.
+   - If received data is not equal to 1 block len, it must be EOF.
+   ...
+   PARSER: Current parsed byte ( at hugepage, wraps around )
+   We can switch to second 1 GiB for the remaining bytes required for
+   one continuous data. After that, the curr can wrap around to hugepage size.
+   To be more clear, it will physically wrap around and read/write to the start
+   of the 1 GiB, with no operations required. Invariants :
+   - If Current block != previous block after parsing 1 continuous data, it MUST
+   mean we are at the next block.
+   - If curr block is not equal to previous after parsing a block,
+   the previous one MUST be at COMPLETED ( I/O ) state.
+   NETWORK:
+   For now, batching packets per block is planned.
+   Cases to handle :
+   - Packet can be in the block boundary ( first half at x, second at x + 1)
+   ...  maybe more in the future.
+    */
+  std::uint32_t can_parse = 0;
+  std::uint32_t parser_curr = 0;
+  // TODO: keeping blocks instead of raw bytes should be more efficient
+  std::uint64_t file_processed_curr = 0;
+  std::uint32_t idx_pkt = 0;
+  /* Block state counters. Better than counting with a for loop everytime we
+   * need them.
+   */
+  std::uint16_t block_ct_processed = 0;
+
+  /* received_cqes index is incremented on every uring completed and decremented
+  on every increment on can_parse. This allows us to know how much of blocks we
+  should check. an example scenario : parsed_curr is in the middle of block
+  index 5. We received 5 CQE's , 5 to 8, and 11, 13. We can go until 5 to 8.
+  Last index is 8. The second CQ arrives. 3 CQE's. 9, 10, 12. Now if we do a
+  loop on how many CQE's we received, we would stop at 8 (last index ) + 3(
+  received cqe count ) */
+  std::uint16_t received_cqes = 0;
+  while (file_processed_curr < file_sz) {
+    Uring.uring_batch_send_sqe(block_ct_processed);
+    received_cqes += Uring.uring_batch_receive_cqe();
+    assert(received_cqes <= BLOCK_CNT);
+    std::uint32_t parse_until = (can_parse + parser_curr) & (hugepage_sz - 1);
+    if (parse_until ==
+        0) {  // after this case the second would probably a hit, and if its a
+              // miss then 15~ cycles are not a problem, but this branch is a
+              // 100% data dependency for all the following work.
+      if (block_ct_processed == 0 && can_parse == hugepage_sz) [[likely]] {
+        parse_until = can_parse;
       }
+    }
+    std::uint16_t curr_block = parse_until / bytes_per_block;
+    assert((parse_until & (bytes_per_block - 1)) == 0);
+    const auto iter_cnt = received_cqes;
+    for (auto i = 0; i < iter_cnt; i++) {
+      if (bm[curr_block].state != block_state::URING_COMPLETED) {
+        break;
+      }
+      can_parse += bm[curr_block].valid_bytes;
+      ++curr_block &= (BLOCK_CNT - 1);
+      --received_cqes;
+    }
+
+    while (1) {
+      if (can_parse < sizeof(struct HeaderBlockPrefix)) break;
+      const auto* const prefix =
+          std::start_lifetime_as<struct HeaderBlockPrefix>(mem + parser_curr);
+      if (prefix->block_total_length > can_parse) [[unlikely]] {
+        // reading 16 bytes before then where should be readed.
+        assert(prefix->block_total_length < hugepage_sz &&
+               "Block is bigger than hugepage");
+        break;
+      }
+      // temp
+      if (prefix->block_total_length < can_parse) [[unlikely]] {
+        std::uint32_t len_end = 0;
+        memcpy(
+            &len_end,
+            (mem + parser_curr) + prefix->block_total_length - sizeof(len_end),
+            sizeof(len_end));
+        assert(prefix->block_total_length == len_end);
+      }
+      assert(prefix->block_type == e_shb_block_type ||
+             prefix->block_type == e_idb_block_type ||
+             prefix->block_type == e_epb_block_type);
+      const std::uint8_t block_index_before = parser_curr / bytes_per_block;
+      assert(bm[block_index_before].state == block_state::URING_COMPLETED);
+      assert(prefix->block_total_length <= can_parse);
+      switch (prefix->block_type) {
+        case e_shb_block_type:
+        case e_idb_block_type:
+          break;
+        case e_epb_block_type:
+          p_epb(mem + parser_curr, pkts, idx_pkt);
+          const auto* const epb =
+              std::start_lifetime_as<EnhancedPacketBlock>(mem + parser_curr);
+          epb->captured_packet_length != epb->original_packet_length
+              ? pkts[idx_pkt].truncated = 1
+              : 0;
+          assert(pkts[idx_pkt].truncated ==
+                 0);  // Maybe drop truncated packet support in future ?
+          assert(idx_pkt <= batch_pkt);
+          pkts[idx_pkt].file_offset = file_processed_curr;
+          ++idx_pkt;
+          if (idx_pkt == batch_pkt) {
+            /*  TODO: TX backend
+             *  instead of a static integer, dynamicly batch and send to TX at
+             * every block treshold, if all packets inside blocks are parsed. (
+             * packet's other half can be at other block practically )
+             */
+            idx_pkt = 0;
+            /*
+            if (file_processed_curr > hugepage_sz) {
+              std::println("####### NEW ITER #######");
+              for (std::uint32_t i =  0; i < batch_pkt; i++) {
+                std::println("index : {} offset : {} sz : {}, truncated flag :
+            {}" ,i, pkts[i].file_offset, pkts[i].sz, pkts[i].truncated);
+              }
+              std::println("####### END #######");
+              std::memset(pkts, 0, batch_pkt * sizeof(pkts[0]));
+            }
+            */
+          }
+          break;
+      }
+      parser_curr += prefix->block_total_length;
+      parser_curr &= (hugepage_sz - 1);
+      file_processed_curr += prefix->block_total_length;
+      can_parse -= prefix->block_total_length;
+      const std::uint8_t block_index_after = parser_curr / bytes_per_block;
+      assert(((parser_curr & (bytes_per_block - 1)) != 0)
+                 ? bm[block_index_after].state == block_state::URING_COMPLETED
+                 : 1);
+      assert(!(block_index_after != block_index_before &&
+               block_index_after != (block_index_before + 1 & BLOCK_CNT - 1)) &&
+             "index calculation is wrong");
+
+      /* If batched, packets maybe and probably NOT sent ? Maybe batch per
+         logical block, instead of a fixed count ? If we send all the packets of
+         previous block, when a block boundary is passed, this design should fit
+         us better since we don't need to track where the packets were, after
+         the network OP is completed.  ?? maybe we have some packet truncated
+         between them ? then maybe set a flag ? */
+      /* For now, set every block as parsed without TX */
+      block_index_after != block_index_before
+          ? bm[block_index_before].state = block_state::PROCESSED
+          : static_cast<block_state>(0);
+      block_index_after != block_index_before ? ++block_ct_processed : 0;
+      assert(block_ct_processed <= BLOCK_CNT);
+      assert(can_parse <= hugepage_sz);
+      if (can_parse == 0) break;
+    }
   }
   return 0;
 }
