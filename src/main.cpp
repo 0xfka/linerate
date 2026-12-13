@@ -85,7 +85,9 @@ int main(int argc, char* argv[]) {
   received cqe count ) */
   std::uint16_t received_cqes = 0;
   while (file_processed_curr < file_sz) {
-    Uring.uring_batch_send_sqe(block_ct_processed);
+    if (const int err = Uring.uring_batch_send_sqe(block_ct_processed); err < 0)
+        [[unlikely]]
+      return -err;
     received_cqes += Uring.uring_batch_receive_cqe();
     assert(received_cqes <= BLOCK_CNT);
     std::uint32_t parse_until = (can_parse + parser_curr) & (hugepage_sz - 1);

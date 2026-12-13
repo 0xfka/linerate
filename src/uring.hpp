@@ -55,10 +55,11 @@ class uring_state {
   uring_state& operator=(const uring_state&) = delete;
   uring_state(uring_state&&) = delete;
   uring_state& operator=(uring_state&&) = delete;
-  [[gnu::always_inline]] void uring_batch_send_sqe(
+  // Returns 0, or -errno if io_uring_submit fails
+  [[gnu::always_inline]] int uring_batch_send_sqe(
       std::uint16_t& block_ct_processed) noexcept {
     if (eof_flag) [[unlikely]]
-      return;
+      return 0;
     const std::uint32_t sq_left = io_uring_sq_space_left(&ring);
     const std::uint32_t required_sqe_cnt = block_ct_processed + block_ct_init;
     assert(required_sqe_cnt <= BLOCK_CNT &&
@@ -93,7 +94,8 @@ class uring_state {
         break;
       }
     }
-    io_uring_submit(&ring);
+    const int ret = io_uring_submit(&ring);
+    return ret < 0 ? ret : 0;
   }
   // Returns valid CQE count
   [[gnu::always_inline]] inline std::uint16_t uring_batch_receive_cqe() {
