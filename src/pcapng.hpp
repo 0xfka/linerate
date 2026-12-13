@@ -8,6 +8,24 @@ constexpr std::uint32_t e_shb_block_type = 168627466;
 constexpr std::uint32_t e_byte_order_magic = 439041101;  // little endian
 constexpr std::uint8_t e_idb_block_type = 1;
 constexpr std::uint8_t e_epb_block_type = 6;
+// packet blocks other than EPB, not supported
+constexpr std::uint32_t e_pb_block_type = 2;
+constexpr std::uint32_t e_spb_block_type = 3;
+// type + leading len + trailing len
+constexpr std::uint32_t e_min_block_total_length = 12;
+
+/*  draft-ietf-opsawg-pcapng-03 Table 9. MSB set = local
+    use */
+[[gnu::always_inline]] constexpr std::uint8_t registered_block_type(
+    const std::uint32_t t) noexcept {
+  return t >= 0x80000000U ||               // local use
+         (t >= 0x1 && t <= 0xA) ||         // IDB .. DSB
+         t == 0x101 || t == 0x102 ||       // Hone
+         (t >= 0x201 && t <= 0x209) ||     // Sysdig
+         (t >= 0x210 && t <= 0x213) ||     // Sysdig
+         t == 0xBAD || t == 0x40000BAD ||  // Custom
+         t == e_shb_block_type;
+}
 // longest common prefix
 struct HeaderBlockPrefix {
   std::uint32_t block_type;

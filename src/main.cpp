@@ -114,6 +114,8 @@ int main(int argc, char* argv[]) {
       if (can_parse < sizeof(struct HeaderBlockPrefix)) break;
       const auto* const prefix =
           std::start_lifetime_as<struct HeaderBlockPrefix>(mem + parser_curr);
+      LN_CHECK(prefix->block_total_length >= e_min_block_total_length &&
+               (prefix->block_total_length & 3) == 0);
       if (prefix->block_total_length > can_parse) [[unlikely]] {
         LN_CHECK(prefix->block_total_length < hugepage_sz &&
                  "Block is bigger than hugepage");
@@ -127,15 +129,17 @@ int main(int argc, char* argv[]) {
             sizeof(len_end));
         LN_CHECK(prefix->block_total_length == len_end);
       }
-      assert(prefix->block_type == e_shb_block_type ||
-             prefix->block_type == e_idb_block_type ||
-             prefix->block_type == e_epb_block_type);
       const std::uint8_t block_index_before = parser_curr / bytes_per_block;
       assert(bm[block_index_before].state == block_state::URING_COMPLETED);
       assert(prefix->block_total_length <= can_parse);
       switch (prefix->block_type) {
         case e_shb_block_type:
         case e_idb_block_type:
+          break;
+        default:  // skipped by length below; invalid types abort
+          LN_CHECK(registered_block_type(prefix->block_type) &&
+                   prefix->block_type != e_pb_block_type &&
+                   prefix->block_type != e_spb_block_type);
           break;
         case e_epb_block_type:
           p_epb(mem + parser_curr, pkts, idx_pkt);
