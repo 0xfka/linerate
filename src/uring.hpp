@@ -42,7 +42,7 @@ class uring_state {
     int err = io_uring_queue_init_params(BLOCK_CNT, &ring, &conf);
     LN_CHECK(err == 0);
     LN_CHECK(io_uring_register_files(&ring, &fd, 1) == 0);
-    iovec iovecs = {.iov_base = mem.data(), .iov_len = mem.size() * 2};
+    iovec iovecs = {.iov_base = mem.data(), .iov_len = mem.size()};
     err = io_uring_register_buffers(&ring, &iovecs, 1);
     LN_CHECK(err == 0);
   }
