@@ -5,7 +5,6 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <iterator>
 #include <span>
 
 #include "common.hpp"
@@ -18,12 +17,12 @@ class uring_state {
   io_uring ring{};
   io_uring_sqe* sqe = nullptr;
   std::uint16_t block_ct_init = BLOCK_CNT;
-  std::uint8_t eof_flag = 0;
 
   std::uint8_t next_block_to_request = 0;
   std::uint64_t file_req_curr = 0;
 
  public:
+  std::uint8_t eof_flag = 0;
   explicit uring_state(const int fd, std::span<std::byte> virt,
                        std::span<block_metadata> block_meta)
       : f_sz(lseek(fd, 0, SEEK_END)), mem(virt), bm(block_meta) {
@@ -57,6 +56,8 @@ class uring_state {
   uring_state& operator=(uring_state&&) = delete;
   [[gnu::always_inline]] void uring_batch_send_sqe(
       std::uint16_t& block_ct_processed) noexcept {
+    if (eof_flag) [[unlikely]]
+      return;
     const std::uint32_t sq_left = io_uring_sq_space_left(&ring);
     const std::uint32_t required_sqe_cnt = block_ct_processed + block_ct_init;
     assert(required_sqe_cnt <= BLOCK_CNT &&
@@ -71,10 +72,11 @@ class uring_state {
       io_uring_prep_read_fixed(
           sqe, 0, mem.data() + (next_block_to_request * bytes_per_block),
           bytes_per_block, file_req_curr, 0);
-      file_req_curr + bytes_per_block > f_sz ? ++eof_flag
-                                             : 0;  // TODO: Handle EOF
+      file_req_curr += file_req_curr + bytes_per_block < f_sz
+                           ? bytes_per_block
+                           : f_sz - file_req_curr;
+      file_req_curr == f_sz ? ++eof_flag : 0;  // TODO: Handle EOF
       assert(eof_flag == 1 || eof_flag == 0);
-      file_req_curr += bytes_per_block;
       bm[next_block_to_request].state == block_state::INIT ? block_ct_init--
                                                            : 0;
       bm[next_block_to_request].state == block_state::PROCESSED
@@ -86,6 +88,9 @@ class uring_state {
       ++next_block_to_request;
       next_block_to_request &= (BLOCK_CNT - 1);
       io_uring_sqe_set_flags(sqe, IOSQE_FIXED_FILE);
+      if (eof_flag) [[unlikely]] {
+        break;
+      }
     }
     io_uring_submit(&ring);
   }

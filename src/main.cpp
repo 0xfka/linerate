@@ -5,6 +5,7 @@
 
 #include <cassert>
 #include <cerrno>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -181,8 +182,14 @@ int main(int argc, char* argv[]) {
       block_index_after != block_index_before ? ++block_ct_processed : 0;
       assert(block_ct_processed <= BLOCK_CNT);
       assert(can_parse <= hugepage_sz);
+      if (Uring.eof_flag && file_processed_curr == file_sz) [[unlikely]] {
+        // eof info will be used to send the current batch to TX, which normally
+        // waits until next block
+        return 0;
+      }
       if (can_parse == 0) break;
+      assert(file_processed_curr < file_sz);
     }
   }
-  return 0;
+  return 255;  // return without EOF
 }
