@@ -120,7 +120,7 @@ int main(int argc, char* argv[]) {
                  "Block is bigger than hugepage");
         break;
       }
-      if (prefix->block_total_length < can_parse) [[unlikely]] {
+      if (prefix->block_total_length <= can_parse) [[unlikely]] {
         std::uint32_t len_end = 0;
         memcpy(
             &len_end,
