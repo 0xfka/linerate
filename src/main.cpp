@@ -116,8 +116,8 @@ int main(int argc, char* argv[]) {
       const auto* const prefix =
           std::start_lifetime_as<struct HeaderBlockPrefix>(mem + parser_curr);
       if (prefix->block_total_length > can_parse) [[unlikely]] {
-        assert(prefix->block_total_length < hugepage_sz &&
-               "Block is bigger than hugepage");
+        LN_CHECK(prefix->block_total_length < hugepage_sz &&
+                 "Block is bigger than hugepage");
         break;
       }
       if (prefix->block_total_length < can_parse) [[unlikely]] {
@@ -126,7 +126,7 @@ int main(int argc, char* argv[]) {
             &len_end,
             (mem + parser_curr) + prefix->block_total_length - sizeof(len_end),
             sizeof(len_end));
-        assert(prefix->block_total_length == len_end);
+        LN_CHECK(prefix->block_total_length == len_end);
       }
       assert(prefix->block_type == e_shb_block_type ||
              prefix->block_type == e_idb_block_type ||
@@ -145,8 +145,8 @@ int main(int argc, char* argv[]) {
           epb->captured_packet_length != epb->original_packet_length
               ? pkts[idx_pkt].truncated = 1
               : 0;
-          assert(pkts[idx_pkt].truncated ==
-                 0);  // Maybe drop truncated packet support in future ?
+          LN_CHECK(pkts[idx_pkt].truncated ==
+                   0);  // Maybe drop truncated packet support in future ?
           assert(idx_pkt <= batch_pkt);
           pkts[idx_pkt].file_offset = file_processed_curr;
           ++idx_pkt;
