@@ -26,7 +26,7 @@ int main(int argc, char* argv[]) {
   double_map_hugepage memobj;
   std::byte* mem = memobj;
   const std::uint64_t file_sz = lseek(fd, 0, SEEK_END);
-  if (file_sz == -1U) return errno;
+  if (file_sz == static_cast<std::uint64_t>(-1)) return errno;
 
   // bm + pkts share one page: single core, no false sharing.
   hugepage_2mib m_memobj;

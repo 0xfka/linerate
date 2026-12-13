@@ -26,6 +26,7 @@ class uring_state {
   explicit uring_state(const int fd, std::span<std::byte> virt,
                        std::span<block_metadata> block_meta)
       : f_sz(lseek(fd, 0, SEEK_END)), mem(virt), bm(block_meta) {
+    LN_CHECK(f_sz != static_cast<std::uint64_t>(-1));
     assert((reinterpret_cast<std::uintptr_t>(mem.data()) & (4096 - 1)) == 0);
     io_uring_params conf = {};
     conf.flags = IORING_SETUP_SQPOLL /* Poll SQ instead of waiting for a syscall
