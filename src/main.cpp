@@ -27,6 +27,7 @@ int main(int argc, char* argv[]) {
   std::byte* mem = memobj;
   const std::uint64_t file_sz = lseek(fd, 0, SEEK_END);
   if (file_sz == static_cast<std::uint64_t>(-1)) return errno;
+  LN_CHECK(file_sz >= min_epb_file_sz);
 
   // bm + pkts share one page: single core, no false sharing.
   hugepage_2mib m_memobj;

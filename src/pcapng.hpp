@@ -52,3 +52,10 @@ struct EnhancedPacketBlock {
 
 static_assert(offsetof(SectionHeaderBlock, section_length) == 16);
 static_assert(offsetof(InterfaceDescriptionBlock, snap_length) == 12);
+
+// smallest file holding an EPB: SHB + IDB + EPB without options or packet
+// data, each followed by its trailing block_total_length
+constexpr std::uint64_t min_epb_file_sz =
+    sizeof(SectionHeaderBlock) + sizeof(InterfaceDescriptionBlock) +
+    sizeof(EnhancedPacketBlock) + 3 * sizeof(std::uint32_t);
+static_assert(min_epb_file_sz == 80);
