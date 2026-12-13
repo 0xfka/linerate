@@ -116,7 +116,7 @@ class uring_state {
      */
     for (std::uint32_t i = 0; i < cnt_cqe; i++) {
       const unsigned int curr_block_idx = batch_cqes[i]->user_data;
-      assert(batch_cqes[i]->res > 0);
+      LN_CHECK(batch_cqes[i]->res > 0);
       assert(bm[curr_block_idx].state == block_state::URING_REQUESTED);
       bm[curr_block_idx].state = block_state::URING_COMPLETED;
       bm[curr_block_idx].valid_bytes = batch_cqes[i]->res;
