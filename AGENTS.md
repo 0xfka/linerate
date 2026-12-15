@@ -43,15 +43,7 @@ ctest --test-dir build --output-on-failure
 
 ### Running
 
-Building needs no hugepages, but running does. Minimum free pages:
-
-| Program                  | 2 MiB | 1 GiB |
-| ------------------------ | ----- | ----- |
-| Debug `binary` and tests | 2     | 0     |
-| Release `binary`         | 1     | 1     |
-| `pcapng_gen`             | 0     | 0     |
-
-Release `binary` registers a 1 GiB io_uring buffer and `pcapng_gen` an 18 MiB one. A non-root user needs a high enough locked memory limit: `ulimit -l` should print `unlimited` or more than the buffer size.
+Running needs free hugepages and a high enough locked memory limit (`ulimit -l`). The source code is the ground truth for how much, so check it before running.
 
 ### IOPOLL support
 
@@ -112,7 +104,7 @@ nvme.poll_queues=x hugepagesz=1G hugepages=x hugepagesz=2M hugepages=x processor
 ```
 
 - `nvme.poll_queues` must be at least 1, because Release uses IOPOLL.
-- Reserve both hugepage sizes. The minimum counts are under [Running](#running).
+- Reserve the hugepages the Release build needs, according to the source code.
 - `isolcpus`, `nohz_full` and `rcu_nocbs` take the same CPU list.
 - The list holds every CPU the engine uses **and its sibling hardware thread**. Nothing runs on the sibling: it shares the physical core, so any work there disturbs the measurement.
 - CPU numbering differs between machines. Read the siblings instead of guessing: `cat /sys/devices/system/cpu/cpu<N>/topology/thread_siblings_list`.
