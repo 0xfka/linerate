@@ -1,6 +1,6 @@
 # AGENTS.md
 
-linerate reads pcapng files from NVMe with io_uring and will send the packets through a NIC at the highest packet rate the hardware allows. The TX backend doesn't exist yet. Input restrictions are in [docs/assumptions.md](docs/assumptions.md), the design is in [docs/design.md](docs/design.md).
+linerate reads pcapng files from NVMe with io_uring and will send the packets through a NIC at the highest packet rate the hardware allows. The TX backend doesn't exist yet. Input files must be valid pcapng. The main loop is in `src/main.cpp`.
 
 ## What agents work on
 
