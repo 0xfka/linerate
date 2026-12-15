@@ -8,9 +8,10 @@
      Eth(14) | IPv4(20) | UDP(8) | magic u32 | seq u64 | garbage | magic u32
    Everything that only depends on the frame length is built at compile time.
 
-   Memory: one ring of 2 MiB hugepages (+1 spill page for the EPB crossing the
-   ring end). Every full page is one write_fixed SQE; SQEs are submitted in
-   batches while generation continues on the next pages. */
+   Memory: one 16 MiB ring of 2 MiB ring pages (+1 spill page for the EPB
+   crossing the ring end), in normal memory: the disk is the bottleneck, so
+   hugepages aren't needed. Every full ring page is one write_fixed SQE; SQEs
+   are submitted in batches while generation continues on the next pages. */
 #include <fcntl.h>
 #include <liburing.h>
 #include <sys/mman.h>
@@ -33,9 +34,9 @@
 namespace {
 
 /* ---- ring / io ---- */
-constexpr std::uint32_t page_sz = 1U << 21;  // 2 MiB hugepage
-constexpr std::uint32_t ring_pages = 256;    // 512 MiB ring
-constexpr std::uint32_t batch_pages = 64;    // 128 MiB per submit
+constexpr std::uint32_t page_sz = 1U << 21;  // 2 MiB ring page, one write
+constexpr std::uint32_t ring_pages = 8;      // 16 MiB ring
+constexpr std::uint32_t batch_pages = 2;     // 4 MiB per submit
 constexpr std::uint64_t ring_sz = std::uint64_t{page_sz} * ring_pages;
 constexpr std::uint64_t map_sz = ring_sz + page_sz;  // + spill page
 constexpr std::uint32_t dio_align = 4096;            // O_DIRECT len/offset
@@ -312,11 +313,9 @@ int main(int argc, char* argv[]) {
   const int fd = open(fname, O_WRONLY | O_CREAT | O_TRUNC | O_DIRECT, 0644);
   LN_CHECK(fd != -1);
 
-  // Pre-allocated hugepages, abort if unavailable.
-  auto* mem = static_cast<std::byte*>(mmap(
-      nullptr, map_sz, PROT_READ | PROT_WRITE,
-      MAP_ANONYMOUS | MAP_PRIVATE | MAP_POPULATE | MAP_HUGETLB | MAP_HUGE_2MB,
-      -1, 0));
+  auto* mem = static_cast<std::byte*>(
+      mmap(nullptr, map_sz, PROT_READ | PROT_WRITE,
+           MAP_ANONYMOUS | MAP_PRIVATE | MAP_POPULATE, -1, 0));
   LN_CHECK(mem != MAP_FAILED);
 
   std::uint64_t seq = 0;

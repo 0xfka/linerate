@@ -49,9 +49,9 @@ Building needs no hugepages, but running does. Minimum free pages:
 | ------------------------ | ----- | ----- |
 | Debug `binary` and tests | 2     | 0     |
 | Release `binary`         | 1     | 1     |
-| `pcapng_gen`             | 257   | 0     |
+| `pcapng_gen`             | 0     | 0     |
 
-Release `binary` and `pcapng_gen` register large io_uring buffers. A non-root user needs a high enough locked memory limit: `ulimit -l` should print `unlimited` or more than the buffer size.
+Release `binary` registers a 1 GiB io_uring buffer and `pcapng_gen` an 18 MiB one. A non-root user needs a high enough locked memory limit: `ulimit -l` should print `unlimited` or more than the buffer size.
 
 ### IOPOLL support
 
