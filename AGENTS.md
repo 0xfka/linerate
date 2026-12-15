@@ -6,7 +6,8 @@ linerate reads pcapng files from NVMe with io_uring and will send the packets th
 
 | Area                                                                       | Allowed                     |
 | -------------------------------------------------------------------------- | --------------------------- |
-| Core engine: `src/`                                                        | Code review only            |
+| Core engine: `main.cpp`, `uring.hpp`, `parser.hpp` and `io.hpp` in `src/`  | Code review only            |
+| Everything else in `src/`                                                  | Write and change when asked |
 | Tools: `tools/`, `scripts/`                                                | Write and change when asked |
 | CI/CD: `.github/`, `ci/`                                                   | Write and change when asked |
 | Build: CMake and other build files                                         | Write and change when asked |
@@ -18,7 +19,7 @@ linerate reads pcapng files from NVMe with io_uring and will send the packets th
 
 Do only what was asked. A refactor keeps behavior exactly the same.
 
-Some tools include headers from `src/`. Changing those headers is a core engine change.
+Some tools include headers from `src/`. Don't change those headers just to suit a tool.
 
 Fuzzing scenarios aim at a specific bug in the block state machine, such as reads completing out of order or a packet ending exactly on a block boundary. Don't write blind fuzzers that only feed random input.
 
