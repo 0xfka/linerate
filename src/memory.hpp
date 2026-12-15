@@ -29,9 +29,10 @@ class double_map_hugepage {
   double_map_hugepage() noexcept
       : memfd(memfd_create("inf", MFD_HUGETLB | mfd_huge)) {
     LN_CHECK(memfd != -1);
-    auto* virt_mapping = static_cast<std::byte*>(
-        mmap(nullptr, 2UL * PageSz, PROT_READ | PROT_WRITE,
-             MAP_ANONYMOUS | MAP_PRIVATE | MAP_HUGETLB | map_huge, -1, 0));
+    auto* virt_mapping = static_cast<std::byte*>(mmap(
+        nullptr, 2UL * PageSz, PROT_READ | PROT_WRITE,
+        MAP_ANONYMOUS | MAP_PRIVATE | MAP_HUGETLB | map_huge | MAP_NORESERVE,
+        -1, 0));
     LN_CHECK(virt_mapping != MAP_FAILED);
 
     phy_mem = static_cast<std::byte*>(
