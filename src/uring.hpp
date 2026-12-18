@@ -26,7 +26,7 @@ class uring_state {
   explicit uring_state(const int fd, std::span<std::byte> virt,
                        std::span<block_metadata> block_meta)
       : f_sz(lseek(fd, 0, SEEK_END)), mem(virt), bm(block_meta) {
-    LN_CHECK(f_sz != static_cast<std::uint64_t>(-1));
+    LN_CHECK(f_sz != static_cast<std::uint64_t>(-1), errno);
     assert((reinterpret_cast<std::uintptr_t>(mem.data()) & (4096 - 1)) == 0);
     io_uring_params conf = {};
     conf.flags = IORING_SETUP_SQPOLL /* Poll SQ instead of waiting for a syscall
@@ -40,11 +40,12 @@ class uring_state {
     conf.sq_thread_cpu = 2;
     conf.sq_thread_idle = UINT32_MAX;
     int err = io_uring_queue_init_params(BLOCK_CNT, &ring, &conf);
-    LN_CHECK(err == 0);
-    LN_CHECK(io_uring_register_files(&ring, &fd, 1) == 0);
+    LN_CHECK(err == 0, err);
+    err = io_uring_register_files(&ring, &fd, 1);
+    LN_CHECK(err == 0, err);
     iovec iovecs = {.iov_base = mem.data(), .iov_len = mem.size()};
     err = io_uring_register_buffers(&ring, &iovecs, 1);
-    LN_CHECK(err == 0);
+    LN_CHECK(err == 0, err);
   }
   ~uring_state() noexcept {
     io_uring_unregister_buffers(&ring);
@@ -119,7 +120,7 @@ class uring_state {
      */
     for (std::uint32_t i = 0; i < cnt_cqe; i++) {
       const unsigned int curr_block_idx = batch_cqes[i]->user_data;
-      LN_CHECK(batch_cqes[i]->res > 0);
+      LN_CHECK(batch_cqes[i]->res > 0, batch_cqes[i]->res);
       assert(bm[curr_block_idx].state == block_state::URING_REQUESTED);
       bm[curr_block_idx].state = block_state::URING_COMPLETED;
       bm[curr_block_idx].valid_bytes = batch_cqes[i]->res;

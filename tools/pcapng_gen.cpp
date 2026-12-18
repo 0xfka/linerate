@@ -214,7 +214,8 @@ class uring_writer {
   [[gnu::always_inline]] inline void complete(io_uring_cqe* cqe) noexcept {
     const std::uint32_t page = cqe->user_data & 0xffffffff;
     const std::uint32_t len = cqe->user_data >> 32;
-    LN_CHECK(cqe->res >= 0 && static_cast<std::uint32_t>(cqe->res) == len);
+    LN_CHECK(cqe->res >= 0, cqe->res);
+    LN_CHECK(static_cast<std::uint32_t>(cqe->res) == len);
     assert(busy[page] == 1);
     busy[page] = 0;
     --in_flight;
@@ -227,7 +228,8 @@ class uring_writer {
   }
   void wait_one() noexcept {
     io_uring_cqe* cqe = nullptr;
-    LN_CHECK(io_uring_wait_cqe(&ring, &cqe) == 0);
+    const int rc = io_uring_wait_cqe(&ring, &cqe);
+    LN_CHECK(rc == 0, rc);
     complete(cqe);
   }
 
@@ -242,10 +244,13 @@ class uring_writer {
                  IORING_SETUP_SINGLE_ISSUER;
     conf.sq_thread_cpu = 2;
     conf.sq_thread_idle = UINT32_MAX;
-    LN_CHECK(io_uring_queue_init_params(ring_pages, &ring, &conf) == 0);
-    LN_CHECK(io_uring_register_files(&ring, &fd, 1) == 0);
+    int rc = io_uring_queue_init_params(ring_pages, &ring, &conf);
+    LN_CHECK(rc == 0, rc);
+    rc = io_uring_register_files(&ring, &fd, 1);
+    LN_CHECK(rc == 0, rc);
     iovec iov = {.iov_base = mem, .iov_len = map_sz};
-    LN_CHECK(io_uring_register_buffers(&ring, &iov, 1) == 0);
+    rc = io_uring_register_buffers(&ring, &iov, 1);
+    LN_CHECK(rc == 0, rc);
   }
   ~uring_writer() noexcept {
     io_uring_unregister_buffers(&ring);
@@ -273,7 +278,8 @@ class uring_writer {
       prep_write(page + 1 - batch_pages + i, page_sz);
     // SQPOLL: returns SQEs not yet consumed by the SQ thread, not the count
     // queued here (the spinning thread may already have taken some).
-    LN_CHECK(io_uring_submit(&ring) >= 0);
+    const int rc = io_uring_submit(&ring);
+    LN_CHECK(rc >= 0, rc);
     pending = 0;
   }
 
@@ -284,7 +290,8 @@ class uring_writer {
     for (std::uint32_t i = 0; i < pending; i++)
       prep_write(page - pending + i, page_sz);
     prep_write(page, (len + dio_align - 1) & ~(dio_align - 1));
-    LN_CHECK(io_uring_submit(&ring) >= 0);
+    const int rc = io_uring_submit(&ring);
+    LN_CHECK(rc >= 0, rc);
     pending = 0;
     while (in_flight != 0) wait_one();
   }
@@ -304,19 +311,19 @@ int main(int argc, char* argv[]) {
   const std::uint64_t target = gib << 30;
 
   timespec now{};
-  LN_CHECK(clock_gettime(CLOCK_REALTIME, &now) == 0);
+  LN_CHECK(clock_gettime(CLOCK_REALTIME, &now) == 0, errno);
   std::tm local{};
-  LN_CHECK(localtime_r(&now.tv_sec, &local) != nullptr);
+  LN_CHECK(localtime_r(&now.tv_sec, &local) != nullptr, errno);
   char fname[64];
   LN_CHECK(std::strftime(fname, sizeof(fname), "generated_%m%d_%H%M%z.pcapng",
                          &local) != 0);
   const int fd = open(fname, O_WRONLY | O_CREAT | O_TRUNC | O_DIRECT, 0644);
-  LN_CHECK(fd != -1);
+  LN_CHECK(fd != -1, errno);
 
   auto* mem = static_cast<std::byte*>(
       mmap(nullptr, map_sz, PROT_READ | PROT_WRITE,
            MAP_ANONYMOUS | MAP_PRIVATE | MAP_POPULATE, -1, 0));
-  LN_CHECK(mem != MAP_FAILED);
+  LN_CHECK(mem != MAP_FAILED, errno);
 
   std::uint64_t seq = 0;
   std::uint64_t file_sz = 0;
@@ -359,10 +366,10 @@ int main(int argc, char* argv[]) {
   }
   // Last write was padded to dio_align. IOPOLL rings reject non-polled ops
   // (fsync/ftruncate), so these two run as plain syscalls, once.
-  LN_CHECK(ftruncate(fd, static_cast<off_t>(file_sz)) == 0);
-  LN_CHECK(fsync(fd) == 0);
-  LN_CHECK(close(fd) == 0);
-  LN_CHECK(munmap(mem, map_sz) == 0);
+  LN_CHECK(ftruncate(fd, static_cast<off_t>(file_sz)) == 0, errno);
+  LN_CHECK(fsync(fd) == 0, errno);
+  LN_CHECK(close(fd) == 0, errno);
+  LN_CHECK(munmap(mem, map_sz) == 0, errno);
   std::printf("%s: %llu bytes, %llu packets\n", fname,
               static_cast<unsigned long long>(file_sz),
               static_cast<unsigned long long>(seq));

@@ -21,7 +21,7 @@
 int main(int argc, char* argv[]) {
   LN_CHECK(argc == 2);
   const int fd = open(argv[1], O_RDONLY | O_DIRECT);
-  LN_CHECK(fd != -1);
+  LN_CHECK(fd != -1, errno);
   double_map_hugepage memobj;
   std::byte* mem = memobj;
   const std::uint64_t file_sz = lseek(fd, 0, SEEK_END);
