@@ -1,24 +1,32 @@
 #include <fcntl.h>
 #include <liburing.h>
+#include <signal.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cassert>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 
 #include "common.hpp"
+#include "harness.hpp"
+#include "hist.hpp"
 #include "io.hpp"
 #include "memory.hpp"
 #include "parser.hpp"
 #include "pcapng.hpp"
+#include "thread"
 #include "uring.hpp"
 
 /* arg1 : pcapng path */
 int main(int argc, char* argv[]) {
+  pin_to_thread(0);
   LN_CHECK(argc == 2);
   const int fd = open(argv[1], O_RDONLY | O_DIRECT);
   LN_CHECK(fd != -1, errno);
@@ -28,13 +36,67 @@ int main(int argc, char* argv[]) {
   if (file_sz == static_cast<std::uint64_t>(-1)) return errno;
   LN_CHECK(file_sz >= min_epb_file_sz);
 
-  // bm + pkts share one page: single core, no false sharing.
   hugepage_2mib m_memobj;
   auto metadata_mem = static_cast<std::span<std::byte>>(m_memobj);
   auto bm_bytes = metadata_mem.subspan(0, sizeof(block_metadata) * BLOCK_CNT);
   auto pkts_bytes = metadata_mem.subspan(sizeof(block_metadata) * BLOCK_CNT,
                                          sizeof(pkt_data) * batch_pkt);
-
+  telemetry* t_mem = ln_telemetry_map();
+  t_mem->meta.magic = telemetry_magic;  // currently useless
+  t_mem->meta.file_sz = file_sz;
+  pid_t metric_pid = fork();  // probably use jthread,  fork is for learning
+  LN_CHECK(metric_pid != -1, errno);
+  if (metric_pid == 0) {
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
+    pin_to_thread(3);
+    while (t_mem->counters.bytes_processed != t_mem->meta.file_sz) {
+      std::printf(
+          "pkts=%lu bytes=%lu\n",
+          t_mem->counters.total_pkts_found.load(std::memory_order_relaxed),
+          t_mem->counters.bytes_processed.load(std::memory_order_relaxed));
+      std::uint64_t n = 0;
+      for (auto c : t_mem->hist.cycles) n += c;
+      if (n) {
+        auto total = 0;
+        const auto p50_sample = (n * 50 / 100) + 1;
+        const auto p99_sample = (n * 99 / 100) + 1;
+        auto p50_bucket = 0;
+        auto p99_bucket = 0;
+        for (auto i = 0; i < HIST_BUCKET_CNT + 2; i++) {
+          if (!p50_bucket && total + t_mem->hist.cycles.at(i) >= p50_sample) {
+            p50_bucket = i;
+          }
+          if (!p99_bucket && total + t_mem->hist.cycles.at(i) >= p99_sample) {
+            p99_bucket = i;
+          }
+          total += t_mem->hist.cycles.at(i);
+          if (p50_bucket != 0 && p99_bucket != 0) break;
+        }
+        if (p50_bucket > HIST_BUCKET_CNT + 2 &&
+            p99_bucket > HIST_BUCKET_CNT + 2) [[unlikely]]
+          abort();
+        // TODO: reverse thhe ln_hist_add_data to get the range from bucket
+        // index, also report error margin by ±
+        /*
+        const auto p50 = (p50_bucket -1) >> k, ;
+        const auto p99 = ;
+        std::printf("p50=[%u, ] p99=[%u, ]\n", p50, 2*p50 -1,  p99, 2*p99 -1);
+        */
+        std::printf("samples=%lu mean=%lu cycles\n", n, t_mem->hist.total / n);
+      }
+      std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
+    std::printf(
+        "pkts=%lu bytes=%lu\n",
+        t_mem->counters.total_pkts_found.load(std::memory_order_relaxed),
+        t_mem->counters.bytes_processed.load(std::memory_order_relaxed));
+    std::uint64_t n = 0;
+    for (auto c : t_mem->hist.cycles) n += c;
+    if (n)
+      std::printf("samples=%lu mean=%lu cycles\n", n, t_mem->hist.total / n);
+    std::printf("end\n");
+    exit(0);
+  }
   auto* bm = reinterpret_cast<block_metadata*>(bm_bytes.data());
   auto* pkts = reinterpret_cast<pkt_data*>(pkts_bytes.data());
   std::uninitialized_value_construct_n(bm, BLOCK_CNT);
@@ -83,6 +145,7 @@ int main(int argc, char* argv[]) {
   loop on how many CQE's we received, we would stop at 8 (last index ) + 3(
   received cqe count ) */
   std::uint16_t received_cqes = 0;
+  std::uint64_t total_pkts = 0;
   while (file_processed_curr < file_sz) {
     if (const int err = Uring.uring_batch_send_sqe(block_ct_processed); err < 0)
         [[unlikely]]
@@ -121,6 +184,7 @@ int main(int argc, char* argv[]) {
                  "Block is bigger than hugepage");
         break;
       }
+      const auto cycle_start = time_start();
       if (prefix->block_total_length <= can_parse) [[unlikely]] {
         std::uint32_t len_end = 0;
         memcpy(
@@ -159,6 +223,12 @@ int main(int argc, char* argv[]) {
              * every block treshold, if all packets inside blocks are parsed. (
              * packet's other half can be at other block practically )
              */
+            total_pkts += idx_pkt;
+            t_mem->counters.total_pkts_found.store(total_pkts,
+                                                   std::memory_order_relaxed);
+            t_mem->counters.bytes_processed.store(
+                file_processed_curr + prefix->block_total_length,
+                std::memory_order_relaxed);
             idx_pkt = 0;
           }
           break;
@@ -186,16 +256,25 @@ int main(int argc, char* argv[]) {
           ? bm[block_index_before].state = block_state::PROCESSED
           : static_cast<block_state>(0);
       block_index_after != block_index_before ? ++block_ct_processed : 0;
+      const auto cycles = time_stop() - cycle_start;
+      ln_hist_add_data(cycles, &t_mem->hist);
       assert(block_ct_processed <= BLOCK_CNT);
       assert(can_parse <= hugepage_sz);
       if (Uring.eof_flag && file_processed_curr == file_sz) [[unlikely]] {
         // eof info will be used to send the current batch to TX, which normally
         // waits until next block
+        // the last batch is usually partial, so its data is added here
+        t_mem->counters.total_pkts_found.store(total_pkts + idx_pkt,
+                                               std::memory_order_release);
+        t_mem->counters.bytes_processed.store(file_processed_curr,
+                                              std::memory_order_release);
+        waitpid(metric_pid, nullptr, 0);
         return 0;
       }
       if (can_parse == 0) break;
       assert(file_processed_curr < file_sz);
     }
   }
-  return 255;  // return without EOF
+  std::printf("return without EOF");
+  return 255;
 }
