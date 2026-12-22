@@ -13,6 +13,7 @@
 #include <span>
 
 #include "common.hpp"
+#include "hist.hpp"
 #include "io.hpp"
 /* supports 2 MiB for testing purposes, which allows us to go parallel on tests
    & more likely to run on GitHub hosted CI */
@@ -93,6 +94,7 @@ struct telemetry_counters {
 struct telemetry {
   telemetry_meta meta{};
   telemetry_counters counters{};
+  hist hist{};
 };
 
 /* The main loop writes metrics here and another core reads them. Same process,
