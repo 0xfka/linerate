@@ -3,9 +3,13 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include <array>
+#include <atomic>
 #include <bit>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
+#include <new>
 #include <span>
 
 #include "common.hpp"
@@ -75,3 +79,27 @@ class hugepage_2mib {
   hugepage_2mib& operator=(hugepage_2mib&&) = delete;
   operator std::span<std::byte>() const noexcept { return {ptr, 1 << 21}; }
 };
+
+constexpr std::uint32_t telemetry_magic = 0x91929234;
+struct telemetry_meta {
+  std::uint32_t magic;
+  std::uint64_t file_sz;
+};
+struct telemetry_counters {
+  std::atomic<std::uint64_t> bytes_processed = 0;
+  std::atomic<std::uint64_t> total_pkts_found = 0;
+  std::atomic<std::uint64_t> tx_total_sent = 0;
+};
+struct telemetry {
+  telemetry_meta meta{};
+  telemetry_counters counters{};
+};
+
+/* The main loop writes metrics here and another core reads them. Same process,
+  so no name or fd is needed. Never unmapped: the kernel does it at exit. */
+inline telemetry* ln_telemetry_map() noexcept {
+  void* p = mmap(nullptr, sizeof(telemetry), PROT_READ | PROT_WRITE,
+                 MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  LN_CHECK(p != MAP_FAILED);
+  return new (p) telemetry{};
+}
